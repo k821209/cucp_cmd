@@ -2,6 +2,28 @@
 
 A standalone command-line tool for running BLAST analysis and phylogenetic tree construction for Cuscuta (dodder) comparative phylogenomics.
 
+## Data
+
+The 24 chloroplast genome assemblies generated in the CUCP study are archived on
+Zenodo, not stored in this repository, so there is a single authoritative copy:
+
+**https://doi.org/10.5281/zenodo.20784694**
+
+The archive (`CUCP_deposition_data.tar.gz`) contains:
+
+| File | Contents |
+|---|---|
+| `CUCP_this_study_plastome_assemblies_24.fasta` | all 24 assemblies (50 scaffolds); headers carry sample / KAS-id / length / provenance |
+| `PSU001_Cuscuta_rostrata_plastome.fasta` | standalone *C. rostrata* PSU001 (79,073 bp, single contig) |
+| `MANIFEST.tsv` | per-sample accession, country, CUCP-identified species, scaffold count, total bp |
+
+These are **uncurated GetOrganelle assemblies** (some multi-scaffold), not
+gene-annotated GenBank records. Raw reads for the Korean field samples are in the
+Korean BioData Station (https://kbds.re.kr/) under the KAS accessions listed in
+the manuscript's Supplementary Table S1.
+
+The curated reference panels used by `cucp_blast.py` ARE tracked here, in `ref/`.
+
 ## Installation
 
 ```bash

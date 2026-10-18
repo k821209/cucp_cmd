@@ -215,7 +215,8 @@ def run_blast(query_fastas, sample_names, reference_fasta, work_dir):
             "-db", str(db_path),
             "-outfmt", "13",  # JSON output
             "-out", str(blast_output),
-            "-evalue", "1e-5"
+            "-evalue", "1e-5",
+            "-max_target_seqs", "100000"
         ]
 
         print("Running BLAST...")
@@ -378,7 +379,7 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
 
                     result = subprocess.run(
                         iqtree_cmd, check=True, cwd=str(work_dir_abs),
-                        capture_output=True, text=True, timeout=1800
+                        capture_output=True, text=True, timeout=21600
                     )
 
                     if os.path.exists(treefile_path):
@@ -395,7 +396,7 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
                         print(f"Warning: Treefile not found at {treefile_path}")
 
                 except subprocess.TimeoutExpired:
-                    print("IQ-TREE timed out after 30 minutes")
+                    print("IQ-TREE timed out after 6 hours")
                     treefile_content = "IQ-TREE analysis timed out"
                 except subprocess.CalledProcessError as e:
                     print(f"IQ-TREE error: {e.stderr}")

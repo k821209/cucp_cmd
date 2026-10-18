@@ -64,3 +64,6 @@ input*/
 # Uncomment if you don't want to track reference files:
 # *.fa
 # *.fasta
+
+# Local working copy of this-study assemblies (archived on Zenodo; see README "Data")
+raw_assemblies/
