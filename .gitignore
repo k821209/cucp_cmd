@@ -67,3 +67,9 @@ input*/
 
 # Local working copy of this-study assemblies (archived on Zenodo; see README "Data")
 raw_assemblies/
+
+# Opt-in test fixtures — ~40 MB, fetched from the manuscript's Zenodo archive.
+# See tests/data/README.md.
+tests/data/*.json
+tests/data/*.csv
+tests/data/*.fa

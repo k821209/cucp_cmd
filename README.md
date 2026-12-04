@@ -43,7 +43,10 @@ pip install -r requirements.txt
 1. **Merge sequences**: Reference and sample sequences are merged into a single FASTA file
 2. **Create BLAST database**: A BLAST database is created from the merged sequences
 3. **Run BLAST**: Align all sequences against the first sequence in the reference file
-4. **Extract variants**: Genotype positions are mapped based on the first sequence of reference.fa. Polymorphic positions are extracted and saved as a variant matrix
+4. **Extract variants**: Genotype positions are mapped onto the first sequence of reference.fa (the anchor). Two rules decide what a position's genotype is:
+   - An HSP shorter than `--min-alignment-length` (default **10 bp**) is skipped.
+   - When several HSPs of the same subject cover one position, the **first** one encountered sets the call; later ones do not overwrite it.
+   The full anchor-frame matrix is written to `genotype_matrix_full.csv`; the polymorphic, complete-case subset of it is written to `variant_matrix.csv`.
 5. **Build tree** (optional): IQ-TREE constructs a phylogenetic tree from the variant alignment
 
 ## Usage
@@ -115,6 +118,7 @@ python cucp_blast.py \
 | `--name` | `-n` | No | Sample name(s). Must match number of query files. If not provided, names are derived from filenames. Ignored in `--multi-sample` mode |
 | `--multi-sample` | `-m` | No | Treat each sequence in a query FASTA as a separate sample (each sequence = one complete cp genome) |
 | `--run-iqtree` | | No | Run IQ-TREE for phylogenetic tree construction |
+| `--min-alignment-length` | | No | Minimum BLAST HSP length kept when reading genotypes. Default **10**, the value the CUCP manuscript's genotype matrix was built with |
 | `--work-dir` | `-w` | No | Working directory for intermediate files |
 
 ### Input Modes
@@ -139,9 +143,30 @@ python cucp_blast.py -r reference.fa -q all_genomes.fa -o results/ -m
 The tool generates the following output files:
 
 **Always generated:**
-- `variant_matrix.csv` - Matrix of variant positions across samples
+- `genotype_matrix_full.csv` - Genotype calls at **every** anchor position, unfiltered
+- `variant_matrix.csv` - The polymorphic, complete-case subset of the above
 - `alignment.fasta` - Multiple sequence alignment in FASTA format
 - `clustermap.png` - Distance-based hierarchical clustering heatmap
+
+### Which matrix to compute an identity from
+
+Use `genotype_matrix_full.csv`, not `variant_matrix.csv`, whenever the
+denominator is a **fixed set of positions**.
+
+`variant_matrix.csv` keeps a position only if it is polymorphic *and* called in
+every column of the run. Two consequences:
+
+- Its positions are a **subset** of the anchor frame. Counting mismatches on
+  that subset and dividing by the size of a larger fixed set understates every
+  distance by the ratio of the two — for the *Cuscuta* reference panel, 14,358
+  against 39,705, so distances come out at 36% of their size.
+- Which positions survive depends on **which other samples shared the run**: a
+  single sample with a gap at a position removes that position for everyone. A
+  per-sample identity read off this file is therefore not a function of that
+  sample alone.
+
+Neither shows up as an error — the file is well formed and the numbers look
+plausible — so the choice of matrix has to be made deliberately.
 
 **With `--run-iqtree`:**
 - `phylogenetic_tree.nwk` - Newick format tree file
@@ -255,3 +280,21 @@ head -2 my_reference.fa
 4. **Recommended anchoring sequences**:
    - For CP genome analysis: Use a well-annotated complete chloroplast genome (e.g., *Cuscuta australis* MN866891.1)
    - For trnL-F analysis: Use a high-quality trnL-F sequence from a closely related species
+
+## Tests
+
+```bash
+python -m pytest tests/ -v
+```
+
+Six fast tests build small synthetic BLAST JSONs and lock down the parsing
+decisions that determine whether this tool's matrix is the same object as the
+one the manuscript's numbers were computed on: the `--min-alignment-length`
+default, that a short HSP is kept at that default and dropped when the cut is
+raised, first-seen HSP precedence, a complete anchor column, and that the
+unfiltered matrix is written even on a run where nothing survives the filter.
+
+A seventh test is opt-in and checks the whole reference panel cell for cell
+against the archived expected matrix. It skips unless the fixtures are present;
+see `tests/data/README.md` for what they are and where to get them. With them in
+place it reports **4,358,531 cells compared, 0 mismatched**.

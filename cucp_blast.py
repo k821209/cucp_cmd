@@ -246,7 +246,16 @@ def run_blast(query_fastas, sample_names, reference_fasta, work_dir):
         }
 
 
-def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree=False, work_dir=None, output_dir=None):
+# Minimum BLAST HSP length kept when a position's genotype is read off an
+# alignment. The genotype matrix behind the CUCP manuscript was built with 10;
+# this tool shipped with a hardcoded 100, which silently dropped short HSPs the
+# manuscript kept and made the published tool's matrix differ from the one the
+# paper's numbers rest on. 10 is now the default so the two agree; override with
+# --min-alignment-length.
+DEFAULT_MIN_ALIGNMENT_LENGTH = 10
+
+
+def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree=False, work_dir=None, output_dir=None, min_alignment_length=DEFAULT_MIN_ALIGNMENT_LENGTH):
     """
     Process BLAST results to generate variation matrix and optionally run IQ-TREE.
 
@@ -262,6 +271,12 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
         dict with processed results
     """
     try:
+        # Normalise early: the clustermap and tree writers below use
+        # `output_dir / name`, which raises on a plain str and was swallowed by
+        # the except around the clustermap ("unsupported operand type(s) for /").
+        if output_dir is not None:
+            output_dir = Path(output_dir)
+
         blast_data = json.loads(blast_json_str)
 
         # Initialize variations dictionary
@@ -288,7 +303,7 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
 
             for hsp in hit['hsps']:
                 alignment_length = hsp['align_len']
-                if alignment_length < 100:
+                if alignment_length < min_alignment_length:
                     continue
 
                 query_seq = hsp['qseq']
@@ -313,6 +328,22 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
         # Move query column to first position
         cols = ['query'] + [col for col in df.columns if col != 'query']
         df = df[cols]
+
+        # Save the UNFILTERED matrix before any filtering, and before the
+        # early returns below, so it exists for every run.
+        #
+        # variant_matrix.csv keeps only positions that are BOTH polymorphic and
+        # complete-case across every column of the run, so it cannot support an
+        # identity computed over a fixed position set: the numerator would be
+        # counted on the retained subset while the denominator is the whole set,
+        # and which positions are retained depends on which OTHER samples
+        # shared the run. The full anchor frame is what a canonical-position
+        # analysis needs.
+        if output_dir:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            genotype_csv_path = output_dir / "genotype_matrix_full.csv"
+            df.to_csv(genotype_csv_path)
+            print(f"Full genotype matrix saved to {genotype_csv_path}")
 
         # Filter for polymorphic sites
         variant_cols = df.columns[1:]
@@ -442,13 +473,13 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
 
         # Save results
         if output_dir:
-            output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
 
             # Save variant matrix
             variant_csv_path = output_dir / "variant_matrix.csv"
             df_var.to_csv(variant_csv_path)
             print(f"Variant matrix saved to {variant_csv_path}")
+
 
             # Save alignment FASTA
             alignment_fasta_path = output_dir / "alignment.fasta"
@@ -623,6 +654,16 @@ Examples:
     )
 
     parser.add_argument(
+        '--min-alignment-length',
+        type=int,
+        default=DEFAULT_MIN_ALIGNMENT_LENGTH,
+        metavar='BP',
+        help=f'Minimum BLAST HSP length kept when reading genotypes '
+             f'(default: {DEFAULT_MIN_ALIGNMENT_LENGTH}, the value the CUCP '
+             f'manuscript\'s genotype matrix was built with)'
+    )
+
+    parser.add_argument(
         '-w', '--work-dir',
         default=None,
         help='Working directory for intermediate files (default: output/work)'
@@ -744,7 +785,8 @@ Examples:
         blast_results["query_names"],
         run_iqtree=args.run_iqtree,
         work_dir=work_dir,
-        output_dir=output_dir
+        output_dir=output_dir,
+        min_alignment_length=args.min_alignment_length
     )
 
     if processed["status"] != "success":
@@ -766,6 +808,7 @@ Examples:
 
     print(f"\nOutput files saved to: {output_dir}")
     print("  - variant_matrix.csv")
+    print("  - genotype_matrix_full.csv")
     print("  - alignment.fasta")
     if args.run_iqtree:
         print("  - phylogenetic_tree.nwk")
