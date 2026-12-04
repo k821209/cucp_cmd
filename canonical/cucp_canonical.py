@@ -316,23 +316,6 @@ def main():
     print(f"canonical set {len(canon)} positions "
           f"({len(canon) / df.shape[0] * 100:.1f}% of the anchor frame)")
 
-    # The reference-panel statistics below are a property of the PANEL, and
-    # they are computed from whatever matrix is supplied. BLAST reports
-    # slightly different HSPs when the searched database is larger, so a run
-    # whose database also held query sequences shifts a few reference calls
-    # and moves the extremes of the distributions in the fourth decimal (the
-    # barcoding gap and the within-species empty interval are the two that
-    # move; the canonical set, the threshold and the leave-one-out result do
-    # not). Say so rather than print a number that quietly disagrees with a
-    # published one.
-    n_queries = len(query_columns(meta))
-    if n_queries:
-        print(f"  note: this matrix also holds {n_queries} query sequence(s), so the "
-              f"BLAST database was larger than the\n        reference panel alone. The "
-              f"reference-panel figures below are therefore not\n        bit-comparable "
-              f"with values published from a reference-only search; the\n        canonical "
-              f"set, the threshold and the leave-one-out result are unaffected.")
-
     intra, inter, multi = reference_pairs(sub, refs)
     print(f"reference pairs  intra {len(intra)}  inter {len(inter)}  "
           f"across {len(multi)} multi-accession species")
