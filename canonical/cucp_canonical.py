@@ -49,7 +49,22 @@ import pandas as pd
 # Cross-species mislabels excluded from the reference panel. Each is documented
 # in Results: three accessions deposited as C. gronovii that group with
 # C. campestris, and one deposited as C. japonica that groups with C. pentagona.
-MISLABELLED = ["AM711639.1", "MT872375.1", "OL752639.1", "OR771013.1"]
+MISLABELLED = [
+    # chloroplast panel: three deposited as C. gronovii that group with
+    # C. campestris, and one deposited as C. japonica that groups with
+    # C. pentagona.
+    "AM711639.1", "MT872375.1", "OL752639.1", "OR771013.1",
+    # trnL-F panel: three deposited as C. gronovii and one as C. saururi.
+    "EF194415.1", "EF194416.1", "EF194417.1", "OQ630729",
+]
+
+
+def _bare(acc):
+    """Accession without its version suffix; the panels are inconsistent."""
+    return acc.split(".")[0]
+
+
+_MISLABELLED_BARE = {_bare(x) for x in MISLABELLED}
 
 # A species needs at least this many reference accessions before its
 # intra-specific distribution is considered dense enough to read a floor from.
@@ -63,7 +78,59 @@ MIN_CONFIDENCE_GAP = 0.005
 # hardcoded 100, which is the discrepancy the Dec-2026 editorial hold is about.
 MIN_ALIGNMENT_LENGTH = 10
 
-REF_RE = re.compile(r"^Cuscuta[ _](?P<sp>[a-z]+)[ _]\((?P<acc>[^)]+)\)$")
+# A reference column, in the two header conventions the panels use:
+#   "Cuscuta australis (MN866891.1)"   chloroplast panels, accession in parens
+#   "Cuscuta_australis_EF194457.1"     the trnL-F panel, accession trailing
+# PAREN_RE alone is what membership used to be inferred from, which is why the
+# trnL-F panel came out as zero references and why a study sample whose FASTA
+# header happened to read "Cuscuta gronovii ..." was absorbed into the panel.
+# Membership now comes from the panel itself (see `reference_panel_names`);
+# these patterns only split a name that is already known to be a reference.
+PAREN_RE = re.compile(r"^Cuscuta[ _](?P<sp>[a-z]+)[ _]\((?P<acc>[^)]+)\)$")
+# The trnL-F panel also carries infraspecific taxa — "Cuscuta gronovii var.
+# gronovii", 72 records, nearly the whole C. gronovii sample. They group under
+# the species epithet; dropping them would gut that species' distribution.
+TRAIL_RE = re.compile(
+    r"^Cuscuta[ _](?P<sp>[a-z]+)"
+    r"(?:[ _](?:var|subsp|ssp|f)\.?[ _][a-z]+)?"
+    r"[ _](?P<acc>[A-Z]{1,2}_?\d{5,}(?:\.\d+)?)$")
+REF_RE = PAREN_RE   # kept for callers that only need the conservative form
+
+
+def parse_reference_name(col):
+    """(species, accession) for a reference column, or None."""
+    m = PAREN_RE.match(col) or TRAIL_RE.match(col)
+    return (m.group("sp"), m.group("acc")) if m else None
+
+
+def format_sequence_name(header):
+    """The column name cucp_blast.py gives a FASTA record. Kept identical to
+    `cucp_blast.format_sequence_name`; the two must not drift."""
+    parts = header.split()
+    if len(parts) >= 3:
+        return f"{'_'.join(parts[1:3])}_({parts[0]})"
+    return "_".join(parts)
+
+
+def reference_panel_names(fasta_path):
+    """Column names of every record in a reference FASTA."""
+    names = []
+    with open(fasta_path) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                names.append(format_sequence_name(line[1:].strip()))
+    return names
+
+
+def load_column_roles(matrix_or_json_path):
+    """`column_roles.json` written beside the matrix by cucp_blast.py, if any."""
+    d = os.path.dirname(os.path.abspath(matrix_or_json_path))
+    for cand in (os.path.join(d, "column_roles.json"),
+                 os.path.join(os.path.dirname(d), "column_roles.json")):
+        if os.path.exists(cand):
+            with open(cand) as fh:
+                return json.load(fh), cand
+    return None, None
 
 # Outgroup genera that sit in the reference FASTA to root the tree. They are
 # neither reference accessions of the panel nor samples to be identified, so
@@ -90,8 +157,8 @@ def query_columns(meta):
 
 
 def _is_mislabel(col):
-    m = REF_RE.match(col)
-    return bool(m) and m.group("acc") in MISLABELLED
+    p = parse_reference_name(col)
+    return bool(p) and _bare(p[1]) in _MISLABELLED_BARE
 
 
 def mislabel_columns(meta):
@@ -149,13 +216,36 @@ def load_matrix(path):
     return pd.read_csv(path, index_col=0)
 
 
-def split_columns(df):
-    """Reference columns (Cuscuta, not mislabelled) vs everything else."""
+def split_columns(df, panel=None):
+    """Reference columns (in the panel, not mislabelled) vs everything else.
+
+    `panel` is the authoritative list of reference column names — from
+    `column_roles.json` or from the reference FASTA. Without it, membership
+    falls back to recognising a GenBank-style label, which is a guess: a query
+    assembly whose FASTA header reads "Cuscuta gronovii ..." is then counted as
+    a reference, which enlarges the panel, changes the canonical set and can
+    flip the sign of the barcoding gap. Pass the panel.
+    """
+    allowed = None if panel is None else set(panel)
     refs, meta = {}, []
     for col in df.columns:
-        m = REF_RE.match(col)
-        if m and m.group("acc") not in MISLABELLED:
-            refs[col] = (m.group("sp"), m.group("acc"))
+        parsed = parse_reference_name(col)
+        if allowed is None:
+            is_ref = parsed is not None and PAREN_RE.match(col)
+        else:
+            is_ref = col in allowed
+        if is_ref and parsed and _bare(parsed[1]) not in _MISLABELLED_BARE:
+            refs[col] = parsed
+        elif is_ref and not parsed:
+            # In the panel but not a Cuscuta reference. Outgroups are there to
+            # root the tree and are expected; anything else cannot be grouped
+            # by species, so it cannot contribute to the distributions and the
+            # reader should be told rather than left to infer it from a count.
+            if not OUTGROUP_RE.match(col):
+                print(f"  note: panel member {col!r} does not parse as "
+                      f"'Cuscuta <species> <accession>' and is excluded "
+                      f"from the reference distributions")
+            meta.append(col)
         else:
             meta.append(col)
     return refs, meta
@@ -163,7 +253,17 @@ def split_columns(df):
 
 def canonical_positions(df, ref_cols):
     """Positions at which every reference has a non-missing call."""
-    return df.index[df[list(ref_cols)].notna().all(axis=1)]
+    cols = list(ref_cols)
+    if not cols:
+        # `df[[]].notna().all(axis=1)` is vacuously True everywhere, so an
+        # unrecognised panel used to report a 100%-complete canonical set and
+        # then fail further downstream with an unrelated message.
+        raise SystemExit(
+            "no reference columns were identified, so there is no canonical "
+            "position set to build. Pass --reference-fasta with the panel used "
+            "for this run (or run from a directory containing the "
+            "column_roles.json that cucp_blast.py writes).")
+    return df.index[df[cols].notna().all(axis=1)]
 
 
 def ibs(a, b):
@@ -296,20 +396,48 @@ def main():
     src.add_argument("--blast-json", dest="blast_json",
                      help="cucp_blast.py BLAST JSON; rebuilds the full frame")
     p.add_argument("--query-blast-json", dest="query_json",
-                   help="second BLAST JSON containing the queries. The canonical "
-                        "set and all reference-reference IBS come from the "
-                        "reference-only run; queries are scored at those fixed "
-                        "positions. Running references and queries in ONE BLAST "
-                        "changes which positions are canonical and must not be done.")
+                   help="a second BLAST JSON holding the queries, when they were "
+                        "searched separately. The canonical set and all "
+                        "reference-reference IBS then come from the first run "
+                        "and queries are scored at those fixed positions. Not "
+                        "required: a single run containing both the panel and "
+                        "the queries yields the same canonical set, the same "
+                        "threshold and the same per-query values.")
+    p.add_argument("--reference-fasta", dest="reference_fasta",
+                   help="the reference panel used for this run; supplies the "
+                        "authoritative list of reference columns. Needed only "
+                        "when no column_roles.json (written by cucp_blast.py) "
+                        "sits beside the input. Without either, panel "
+                        "membership is guessed from column labels and a query "
+                        "can be mistaken for a reference.")
     p.add_argument("--out", required=True, help="output directory")
     p.add_argument("--verify", help="directory holding the published outputs to check against")
     a = p.parse_args()
 
     os.makedirs(a.out, exist_ok=True)
+    source = a.matrix or a.blast_json
     df = load_matrix(a.matrix) if a.matrix else matrix_from_blast_json(a.blast_json)
-    refs, meta = split_columns(df)
+
+    panel = None
+    if a.reference_fasta:
+        panel = reference_panel_names(a.reference_fasta)
+        print(f"reference panel  {len(panel)} records from {a.reference_fasta}")
+    else:
+        roles, roles_path = load_column_roles(source)
+        if roles:
+            panel = roles.get("reference")
+            print(f"reference panel  {len(panel)} records from {roles_path}")
+        else:
+            print("  warning: no --reference-fasta given and no column_roles.json "
+                  "beside the input.\n           Panel membership is being GUESSED "
+                  "from column labels; a query whose\n           FASTA header reads "
+                  "like a GenBank record will be counted as a reference.")
+    refs, meta = split_columns(df, panel)
     print(f"matrix        {df.shape[0]} positions x {df.shape[1]} columns")
-    print(f"references    {len(refs)}  (excluded {len(MISLABELLED)} mislabels)")
+    n_excluded = len(mislabel_columns(df.columns))
+    print(f"references    {len(refs)}  "
+          f"(excluded {n_excluded} of {len(MISLABELLED)} known mislabels, "
+          f"the rest are not in this panel)")
 
     canon = canonical_positions(df, refs)
     sub = df.loc[canon]
@@ -330,7 +458,10 @@ def main():
     print(f"threshold     {threshold:.4f}")
 
     loo = leave_one_out(sub, refs, multi)
-    print(f"LOO           {int(loo.correct.sum())}/{len(loo)} correct")
+    print(f"LOO           {int(loo.correct.sum())}/{len(loo)} correct "
+          f"(every accession of the {len(multi)} multi-accession species; a "
+          f"published figure computed over a\n              subset of species "
+          f"is not comparable with this one)")
 
     query_cols = query_columns(meta)
     if a.query_json:
@@ -339,7 +470,7 @@ def main():
         # where each reference is complete by construction. Queries are scored
         # in a second run that contains references AND queries, restricted to
         # those already-fixed canonical positions. Running one combined BLAST
-        # for both purposes shrinks the canonical set (39,705 -> 19,195 here)
+        # for both purposes was once thought to shrink the canonical set; it
         # because coverage changes with the database, which is why the two
         # stages are kept apart.
         comb = matrix_from_blast_json(a.query_json)
@@ -384,10 +515,11 @@ def main():
     json.dump(out, open(os.path.join(a.out, "summary.json"), "w"), indent=2)
 
     if a.verify:
-        sys.exit(verify(a.verify, canon, intra, inter, threshold, loo))
+        sys.exit(verify(a.verify, canon, intra, inter, threshold, loo,
+                        len(refs)))
 
 
-def verify(ref_dir, canon, intra, inter, threshold, loo):
+def verify(ref_dir, canon, intra, inter, threshold, loo, n_references):
     """Check every derived quantity against the published outputs."""
     print("\n--- verification against published outputs ---")
     bad = 0
@@ -401,8 +533,7 @@ def verify(ref_dir, canon, intra, inter, threshold, loo):
 
     pub = json.load(open(os.path.join(ref_dir, "canonical_position_set_FINAL.json")))
     check("canonical positions", len(canon), pub["n_positions"])
-    check("reference accessions", int(intra.a.nunique() + 0) * 0 + pub["n_accessions"],
-          pub["n_accessions"])
+    check("reference accessions", n_references, pub["n_accessions"])
 
     pi = pd.read_csv(os.path.join(ref_dir, "canonical_intra_pairs.csv"))
     pe = pd.read_csv(os.path.join(ref_dir, "canonical_inter_pairs.csv"))
@@ -412,7 +543,8 @@ def verify(ref_dir, canon, intra, inter, threshold, loo):
     check("intra max IBS", round(intra.ibs.max(), 6), round(pi.ibs.max(), 6), 1e-6)
     check("inter min IBS", round(inter.ibs.min(), 6), round(pe.ibs.min(), 6), 1e-6)
     check("inter max IBS", round(inter.ibs.max(), 6), round(pe.ibs.max(), 6), 1e-6)
-    check("threshold", round(threshold, 4), 0.9970, 1e-9)
+    check("threshold", round(threshold, 4),
+          round(pub.get("threshold", 0.9970), 4), 1e-9)
     check("LOO correct", int(loo.correct.sum()), len(loo))
 
     # pair-by-pair, not just the extremes

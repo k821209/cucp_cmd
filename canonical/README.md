@@ -28,10 +28,16 @@ its own threshold rather than inheriting the manuscript's.
    confidence gap between them, and a tier:
    - **Tier 1** — identity at or above the threshold *and* confidence gap at
      least 0.005.
-   - **Tier 2** — clears the threshold, but the gap is under 0.005 or the
-     nearest reference is a different species.
-   - **Tier 3** — below the threshold. No species-level call. A query whose
-     species is absent from the panel is expected to land here.
+   - **Tier 2** — clears the threshold, but the confidence gap is under 0.005.
+   - **Tier 3** — below the threshold. A query whose species is absent from
+     the panel is expected to land here.
+
+   Every query is assigned to its top-1 nearest neighbour whatever its tier,
+   including Tier 3; the tier grades how far that call can be trusted, it does
+   not withhold it. The manuscript's Tier 2 also names the case where "the
+   nearest reference belongs to a different species", which applies to a
+   sample carrying a prior identification; these scripts are given unlabelled
+   queries and so cannot evaluate it.
 
 ## Running them
 
@@ -52,5 +58,11 @@ Pass `--matrix genotype_matrix_full.csv`, not `variant_matrix.csv` — see
 "Which matrix to compute an identity from" in the parent README for why the
 filtered file cannot carry a fixed-denominator identity.
 
-`--min-alignment-length` defaults to 10 in both scripts, matching
-`cucp_blast.py`.
+`score_queries.py` takes `--min-alignment-length` (default 10, matching
+`cucp_blast.py`); `cucp_canonical.py` uses the same default but has no flag,
+since in its usual form it reads a matrix that is already built.
+
+Both scripts take `--reference-fasta`, the panel used for the run. It is
+needed only when no `column_roles.json` sits beside the input: without either,
+panel membership is guessed from column labels, which can count a query as a
+reference.

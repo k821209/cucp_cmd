@@ -120,17 +120,41 @@ def test_first_hsp_wins_at_an_overlapping_position(tmp_path):
 
 
 def test_anchor_column_is_complete(tmp_path):
-    """The anchor's own 'query' column must carry a base at every position it
-    is covered at. A half-filled anchor column inflated one reference pair's
-    identity to 0.9962 over 19,861 positions instead of 0.9888 over 39,705."""
+    """The anchor's own 'query' column must carry a base at every covered
+    position. A half-filled anchor column inflated one reference pair's
+    identity to 0.9962 over 19,861 positions instead of 0.9888 over 39,705.
+
+    Asserting `df["query"].notna().all()` is NOT a test of this: the parser
+    pre-allocates one row per anchor base, so that assertion holds even on a
+    run with no hits at all. The regression was a SUBJECT column going half
+    empty while the frame stayed intact, so the subject columns are what this
+    checks — and it checks them against the anchor length, which is the
+    invariant that was violated."""
+    import pandas as pd
     full = hsp(1, ANCHOR, ANCHOR[:-1] + "A")
     other = hsp(1, ANCHOR, ANCHOR[:-1] + "C")
     run([hit("X1.1", "Cuscuta", "alpha", [full]),
          hit("X2.1", "Cuscuta", "beta", [other])], output_dir=tmp_path)
-    import pandas as pd
     df = pd.read_csv(tmp_path / "genotype_matrix_full.csv", index_col=0)
-    assert df["query"].notna().all()
     assert len(df) == len(ANCHOR)
+    assert df["query"].notna().all()
+    for col in ("Cuscuta_alpha_(X1.1)", "Cuscuta_beta_(X2.1)"):
+        called = int(df[col].notna().sum())
+        assert called == len(ANCHOR), (
+            f"{col} covered by a full-length HSP has {called} of "
+            f"{len(ANCHOR)} calls")
+
+
+def test_no_hits_does_not_look_like_a_complete_matrix(tmp_path):
+    """Guards the test above. With zero hits the anchor column is still
+    complete, because it is pre-allocated — so a suite that only checks the
+    anchor would pass on a run that genotyped nothing."""
+    import pandas as pd
+    cucp_blast.process_blast_results(blast_json([]), ANCHOR, ["s1"],
+                                     run_iqtree=False, output_dir=tmp_path)
+    df = pd.read_csv(tmp_path / "genotype_matrix_full.csv", index_col=0)
+    assert df["query"].notna().all()           # pre-allocated, says nothing
+    assert list(df.columns) == ["query"]       # and nothing was genotyped
 
 
 # --------------------------------------------------------------------------
@@ -214,18 +238,26 @@ def test_reproduces_the_manuscript_reference_matrix():
         f"produced matrix covers {len(idx)} of the published "
         f"{len(published.index)} positions")
 
-    cells = mismatched = 0
+    # Compare EVERY cell, including the ones missing on one side. Restricting
+    # to `a.notna() & b.notna()` skips 13% of the frame and, with it, every
+    # disagreement about which positions were called at all — which is exactly
+    # the shape of the regression this test exists to catch. A matrix with 60%
+    # of a column blanked passes the both-non-null form.
+    total = mismatched = missing_only = 0
     worst = {}
     for c in published.columns:
         a, b = published.loc[idx, c], produced.loc[idx, c]
-        m = a.notna() & b.notna()
-        d = int((a[m] != b[m]).sum())
-        cells += int(m.sum())
-        mismatched += d
-        if d:
-            worst[c] = d
-    assert mismatched == 0, (
-        f"{mismatched} of {cells} cells differ from the published matrix; "
-        f"worst columns {sorted(worst.items(), key=lambda kv: -kv[1])[:5]}")
+        total += len(idx)
+        both = a.notna() & b.notna()
+        value_diff = int((a[both] != b[both]).sum())
+        null_diff = int((a.isna() != b.isna()).sum())
+        mismatched += value_diff
+        missing_only += null_diff
+        if value_diff or null_diff:
+            worst[c] = (value_diff, null_diff)
+    assert mismatched == 0 and missing_only == 0, (
+        f"{mismatched} differing calls and {missing_only} differing "
+        f"missing/called states out of {total} cells; worst columns "
+        f"{sorted(worst.items(), key=lambda kv: -sum(kv[1]))[:5]}")
     print(f"\nreproduced the published reference matrix: "
-          f"{cells} cells compared, 0 mismatched")
+          f"{total} cells compared (values and missingness), 0 mismatched")

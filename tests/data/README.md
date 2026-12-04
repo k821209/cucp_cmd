@@ -14,11 +14,21 @@ reference-side numbers rest on.
 | `query_anchor_MN866891.fa` | the anchor, 85,263 bp |
 | `authoritative_matrix.csv` | the expected genotype matrix, 85,263 positions x 59 columns |
 
-All three are in the Zenodo archive for the manuscript. They are not committed
-here: together they are about 40 MB, and the repository is the tool, not the
-data.
+**These three are not currently public.** They are about 40 MB together, and
+the Zenodo archive for the manuscript holds the chloroplast assemblies, not
+these. `reference_panel_blast.json` in particular cannot be regenerated: it is
+the output of BLAST+ 2.5.0, and a current BLAST returns slightly different
+gapped alignments (see "Expected results" in the parent README), so a
+re-created JSON would not reproduce the archived matrix. Until they are
+deposited, this test runs only where those files are on disk; ask the
+corresponding author if you need them.
 
-With them in place the test reports **4,358,531 cells compared, 0 mismatched**.
+Everything else in the suite runs anywhere, and the parent README's "Expected
+results" section gives an end-to-end check that needs only this repository
+plus one file from the Zenodo archive.
+
+With the fixtures in place the test reports **5,030,517 cells compared
+(values and missingness), 0 mismatched**.
 
 ## Which matrix is the target, and why it matters
 

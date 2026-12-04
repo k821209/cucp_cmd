@@ -236,7 +236,14 @@ def run_blast(query_fastas, sample_names, reference_fasta, work_dir):
             "status": "success",
             "blast_results": blast_results,
             "base_sequence": ref_seqs[base_name],
-            "query_names": sample_names  # List of all sample names
+            "query_names": sample_names,  # List of all sample names
+            # Which columns are panel references and which are samples under
+            # test is known HERE and nowhere else. Downstream analysis used to
+            # re-derive it from the column label, which silently promoted any
+            # sample whose FASTA header looked like a GenBank record into the
+            # reference panel. Record it instead of letting it be guessed.
+            "reference_names": list(ref_seqs.keys()),
+            "anchor_name": base_name,
         }
 
     except Exception as e:
@@ -255,7 +262,7 @@ def run_blast(query_fastas, sample_names, reference_fasta, work_dir):
 DEFAULT_MIN_ALIGNMENT_LENGTH = 10
 
 
-def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree=False, work_dir=None, output_dir=None, min_alignment_length=DEFAULT_MIN_ALIGNMENT_LENGTH):
+def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree=False, work_dir=None, output_dir=None, min_alignment_length=DEFAULT_MIN_ALIGNMENT_LENGTH, reference_names=None, anchor_name=None):
     """
     Process BLAST results to generate variation matrix and optionally run IQ-TREE.
 
@@ -344,6 +351,15 @@ def process_blast_results(blast_json_str, base_sequence, query_names, run_iqtree
             genotype_csv_path = output_dir / "genotype_matrix_full.csv"
             df.to_csv(genotype_csv_path)
             print(f"Full genotype matrix saved to {genotype_csv_path}")
+
+            # Say which columns are what, so no downstream step has to guess.
+            if reference_names is not None:
+                roles_path = output_dir / "column_roles.json"
+                with open(roles_path, "w") as rf:
+                    json.dump({"anchor": anchor_name,
+                               "reference": list(reference_names),
+                               "query": list(query_names)}, rf, indent=2)
+                print(f"Column roles saved to {roles_path}")
 
         # Filter for polymorphic sites
         variant_cols = df.columns[1:]
@@ -786,7 +802,9 @@ Examples:
         run_iqtree=args.run_iqtree,
         work_dir=work_dir,
         output_dir=output_dir,
-        min_alignment_length=args.min_alignment_length
+        min_alignment_length=args.min_alignment_length,
+        reference_names=blast_results.get("reference_names"),
+        anchor_name=blast_results.get("anchor_name"),
     )
 
     if processed["status"] != "success":
@@ -807,9 +825,9 @@ Examples:
         print(f"Samples analyzed: {data.get('num_samples', 'N/A')}")
 
     print(f"\nOutput files saved to: {output_dir}")
-    print("  - variant_matrix.csv")
-    print("  - genotype_matrix_full.csv")
-    print("  - alignment.fasta")
+    for _name in sorted(os.listdir(output_dir)):
+        if _name != "work":
+            print(f"  - {_name}")
     if args.run_iqtree:
         print("  - phylogenetic_tree.nwk")
         if VISUALIZATION_AVAILABLE:

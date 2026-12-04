@@ -51,13 +51,29 @@ def main():
                     default=C.MIN_ALIGNMENT_LENGTH,
                     help=f"minimum HSP length kept (default {C.MIN_ALIGNMENT_LENGTH}, "
                          "the value the manuscript's matrix was built with)")
+    ap.add_argument("--reference-fasta", dest="reference_fasta",
+                    help="the reference panel used for this run; supplies the "
+                         "authoritative list of reference columns. Needed only "
+                         "when no column_roles.json sits beside the input.")
     ap.add_argument("--compare",
                     help="published table to diff against (stable_s4_FINAL_24.csv)")
     args = ap.parse_args()
 
     matrix = C.matrix_from_blast_json(args.blast_json,
                                      min_alignment_length=args.min_alignment_length)
-    refs, other = C.split_columns(matrix)
+
+    panel = None
+    if args.reference_fasta:
+        panel = C.reference_panel_names(args.reference_fasta)
+    else:
+        roles, roles_path = C.load_column_roles(args.blast_json)
+        if roles:
+            panel = roles.get("reference")
+            print(f"reference panel        {len(panel)} records from {roles_path}")
+        else:
+            print("  warning: panel membership is being guessed from column labels; "
+                  "pass --reference-fasta")
+    refs, other = C.split_columns(matrix, panel)
     canon = C.canonical_positions(matrix, refs)
     sub = matrix.loc[canon]
 
