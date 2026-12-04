@@ -281,6 +281,82 @@ head -2 my_reference.fa
    - For CP genome analysis: Use a well-annotated complete chloroplast genome (e.g., *Cuscuta australis* MN866891.1)
    - For trnL-F analysis: Use a high-quality trnL-F sequence from a closely related species
 
+## Expected results
+
+A worked example you can run end to end, to check an installation against known
+output. It needs one file that is not in this repository: the *Cuscuta rostrata*
+PSU001 plastome, available as a standalone FASTA in the Zenodo archive
+(doi:10.5281/zenodo.20784694). Everything else ships here.
+
+```bash
+# 1. sequences -> genotype matrix
+python cucp_blast.py \
+    -r ref/ref_260528_nocassytha_noam711639_with_genbank_id.fa \
+    -q Cuscuta_rostrata_PSU001.fa \
+    -o output
+
+# 2. reference panel: canonical set, distributions, threshold, leave-one-out
+python canonical/cucp_canonical.py --matrix output/genotype_matrix_full.csv --out canonical_out
+
+# 3. the query's species call and confidence tier
+python canonical/score_queries.py --blast-json output/work/blast_results.txt_1.json --out scored.csv
+```
+
+Step 1 takes about 13 s on a laptop and reports `Query length: 85263`,
+`Variant positions: 15323`, `Samples analyzed: 59`.
+
+Step 2 prints:
+
+```
+matrix        85263 positions x 60 columns
+references    54  (excluded 4 mislabels)
+canonical set 39705 positions (46.6% of the anchor frame)
+reference pairs  intra 86  inter 167  across 5 multi-accession species
+  intra 0.9762-1.0000   inter 0.8558-0.9703   classical gap +0.0059
+  floor japonica     0.9970  (step 0.0055, n=13 accessions, 78 pairs)
+threshold     0.9970
+LOO           23/23 correct
+queries       1  (Tier1 0, Tier2 0, Tier3 1)
+```
+
+Step 3 writes `scored.csv`:
+
+| sample | top-1 reference | species | IBS₁ | top-2 reference | IBS₂ | gap | tier |
+|---|---|---|---:|---|---:|---:|---:|
+| Cuscuta_rostrata_PSU001 | Cuscuta_gronovii_(PQ165172.1) | gronovii | 0.996852 | Cuscuta_cephalanthi_(PQ165169.1) | 0.991462 | 0.005390 | 3 |
+
+*C. rostrata* has no reference in this panel, so its nearest match is its sister
+species *C. gronovii*, just below the 0.9970 threshold. Tier 3 is the rule
+behaving as intended: it withholds a high-confidence call rather than forcing
+the query onto the nearest available species.
+
+### What should match exactly, and what depends on your BLAST
+
+These came out the same on both BLAST+ builds we have checked (2.5.0 and
+2.16.0), and are the values to check an installation against:
+
+- the canonical position set, **39,705** positions, and its share of the anchor
+  frame, **46.6%**
+- the derived threshold, **0.9970** (0.9970028964 at full precision)
+- the leave-one-out result, **23/23**
+- the intra-specific range, **0.9762–1.0000**
+
+Per-query IBS values, confidence gaps and tiers were bit-identical across three
+independent BLAST+ 2.16.0 runs whose databases held 1, 4 and 24 query sequences,
+so they do not depend on what else is in the run. We have not re-scored the
+queries under 2.5.0, so treat the per-query digits beyond the fourth decimal as
+build-specific in the same way as the two figures below.
+
+Two figures in the step-2 output do depend on which BLAST+ build you have. BLAST
+is deterministic — the same version on the same input gives byte-identical
+output, checked — but different versions return slightly different gapped
+alignments, which moves the extremes of the reference-to-reference
+distributions. On BLAST+ 2.16.0 the classical barcoding gap reads **+0.0059**
+and the within-*C. japonica* empty interval **0.0055**; the CUCP paper reports
+**+0.0060** and **0.0061**, computed on BLAST+ 2.5.0. The difference is 2,686 of
+3,993,264 reference calls, or 0.067%. Nothing in the species-assignment
+machinery is affected.
+
 ## Tests
 
 ```bash
