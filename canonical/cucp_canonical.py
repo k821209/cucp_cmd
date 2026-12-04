@@ -374,7 +374,18 @@ def assign_queries(sub, refs, query_cols, threshold):
                 scored.append((matches / n, col, sp))
         scored.sort(key=lambda t: -t[0])
         (i1, c1, s1) = scored[0]
-        nxt = next((t for t in scored[1:] if t[2] != s1), scored[1])
+        # next()'s default is evaluated eagerly, so a bare scored[1] raises on
+        # a query that overlaps a single reference. And when every scored
+        # reference shares the top-1's species there is no between-species
+        # competitor at all: report that rather than quietly substituting a
+        # same-species neighbour, which would make `gap` mean something else.
+        nxt = next((t for t in scored[1:] if t[2] != s1), None)
+        if nxt is None:
+            rows.append({"sample": q, "top1_gb": c1, "top1_sp": s1, "ibs1": i1,
+                         "top2_gb": None, "top2_sp": None, "ibs2": None,
+                         "gap": None, "passes": bool(i1 >= threshold),
+                         "tier": 1 if i1 >= threshold else 3})
+            continue
         gap = i1 - nxt[0]
         if i1 >= threshold and gap >= MIN_CONFIDENCE_GAP:
             tier = 1

@@ -205,6 +205,12 @@ def run_blast(query_fastas, sample_names, reference_fasta, work_dir):
         base_name = list(ref_seqs.keys())[0]
         base_path = work_dir / "base.fa"
         write_fasta({base_name: ref_seqs[base_name]}, base_path)
+        # The anchor is simply the first record of the reference file, and it
+        # defines the coordinate frame every position in the matrix refers to.
+        # A panel whose first record is not the intended anchor silently
+        # reframes the whole analysis, so name it rather than assume it.
+        print(f"Anchor (first record of the reference): {base_name}, "
+              f"{len(ref_seqs[base_name])} bp")
 
         # Run BLAST
         blast_output = work_dir / "blast_results.txt"
